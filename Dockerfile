@@ -23,7 +23,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/vesica /usr/local/bin/vesica
-# Case data lives on a volume: the database and the attachment blobs.
+# Case data lives on a volume: the database and the attachment blobs. The
+# mountpoint is created here so the anonymous/first-use volume is owned by
+# the unprivileged user, not root.
+RUN mkdir -p /data && chown 1000:1000 /data
 ENV VESICA_DB_PATH=/data/vesica.sqlite \
     VESICA_BLOB_DIR=/data/blobs \
     VESICA_BIND_ADDR=0.0.0.0 \
