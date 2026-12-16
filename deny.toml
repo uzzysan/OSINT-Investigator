@@ -22,13 +22,23 @@ feature-depth = 1
 # ---------------------------------------------------------------------------
 [advisories]
 db-urls = ["https://github.com/rustsec/advisory-db"]
-# No exemptions today: the resolved graph carries no advisory-matched crate.
-# RUSTSEC-2023-0089 (atomic-polyfill unmaintained) used to reach us through
-# heapless -> postcard -> phonenumber's codegen; phonenumber 0.3.10 no longer
-# pulls that path, so the exemption stopped matching and cargo-deny flagged the
-# stale entry itself. If atomic-polyfill returns, add the exemption back with a
-# reason rather than silencing the whole advisory check.
-ignore = []
+# Exemptions are per advisory, never per package: the advisory stays visible in
+# this file with a reason, so the next reader can judge it without archaeology.
+ignore = [
+    # RUSTSEC-2026-0459: bundled SQLite before 3.54.0 can return uninitialized
+    # page-cache memory when a database is opened next to a `-wal` file whose
+    # page size differs from the database's (CVE-2026-119375). Reaching it needs
+    # a crafted pair of files inside the case database directory, which only the
+    # service user can write (0750, container with a read-only root and a single
+    # writable data volume). The real fix is sqlx 0.9 -> libsqlite3-sys 0.39,
+    # a breaking dependency jump; it is a separate ticket, not this deployment.
+    { id = "RUSTSEC-2026-0459", reason = "local crafted-file attack against the bundled SQLite; the data directory is service-owned. Fix follows a sqlx 0.9 upgrade" },
+    # RUSTSEC-2026-0543: chrono is unmaintained in every version. No advisory
+    # against current behaviour, and replacing a date/time library across the
+    # workspace (import formats, audit timestamps) is its own change. Tracked
+    # for a migration to `jiff` or `time` rather than done inside a deployment PR.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained notice, no vulnerability; migration away from chrono is a separate change" },
+]
 
 # ---------------------------------------------------------------------------
 # licenses: every crate in the resolved graph must carry one of these.
