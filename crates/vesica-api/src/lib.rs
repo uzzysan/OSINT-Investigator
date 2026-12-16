@@ -27,6 +27,7 @@
 
 #![forbid(unsafe_code)]
 
+mod api;
 mod assets;
 mod auth;
 mod config;
