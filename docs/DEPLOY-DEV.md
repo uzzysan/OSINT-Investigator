@@ -1,19 +1,19 @@
 # Developer environment: osint.uzzy.cloud
 
 How the dev environment is built and deployed, who approves what, and where
-the case data lives. Nothing in this document merges or deploys anything by
-itself — every deployment is a manual dispatch behind an approval gate.
+the case data lives. Nothing here merges or deploys anything by itself —
+every deployment is a manual dispatch behind an approval gate.
 
 ## The pipeline in one picture
 
 ```mermaid
 flowchart LR
-    A[Human dispatches<br/>Deploy dev with a SHA] --> B[build job:<br/>web dist -> cargo release]
-    B --> C[artifact:<br/>vesica + VERIFIED_SHA]
+    A[Human dispatches<br/>Deploy dev with a SHA] --> B[build job:<br/>web dist + cargo in Docker]
+    B --> C[GHCR image<br/>:dev and :sha-SHA]
     C --> D[dev environment:<br/>required reviewer approves]
-    D --> E[SSH to the server:<br/>backup -> install -> restart -> health]
-    E -->|healthy| F[osint.uzzy.cloud runs the SHA]
-    E -->|unhealthy| G[automatic rollback<br/>to the previous binary]
+    D --> E[forced command:<br/>sudo /opt/osint/deploy-internal.sh]
+    E --> F[health: /api/v1/health<br/>must be a plain 200]
+    F -->|unhealthy| G[rollback inside<br/>deploy-internal.sh]
 ```
 
 Two approval gates, on purpose:
@@ -29,83 +29,84 @@ Two approval gates, on purpose:
 
 The workflow takes a **full commit SHA** as its only input. Deploying the
 head of a reviewed PR branch therefore needs no merge: dispatch with the
-branch's head SHA, the build job checks that commit out, embeds the built
-frontend into the release binary (`rust-embed` bakes `web/dist` at compile
-time, so the web build runs first), and stamps the SHA into
-`/opt/vesica-dev/VERIFIED_SHA` on the server — a running instance can
-always be matched to the commit that built it. Never deploy an unreviewed
-SHA; that discipline is human, not mechanical.
+branch's head SHA. The image is tagged `:dev` **and** `:sha-<SHA>`, and
+carries the revision in `org.opencontainers.image.revision` — a running
+container can always be matched to the commit that built it. Never deploy
+an unreviewed SHA; that discipline is human, not mechanical.
 
-## What the operator adds (once)
+## The server contract (for Skynet)
 
-GitHub **repository secrets** (Settings → Secrets and variables → Actions):
+The SSH accounts (`deploy-osomapi`, `deploy-osint`, port 22) run one
+**forced command** each — `sudo /opt/<app>/deploy-internal.sh` — with no
+shell, no port forwarding. The workflow is built for exactly that: it
+pushes the image to GHCR, fires one empty SSH session, and checks health
+from outside. **No files are transferred over SSH**; the server pulls what
+it needs from GHCR.
 
-| Secret | What it is | How to make it |
-| --- | --- | --- |
-| `DEPLOY_SSH_HOST` | `osint.uzzy.cloud` | as given |
-| `DEPLOY_SSH_USER` | the server's deploy user | Skynet provisions it |
-| `DEPLOY_SSH_KEY` | the **private** key of that user, authorized on the server | `ssh-keygen -t ed25519` |
-| `DEPLOY_SSH_PORT` | SSH port if not 22 | optional |
-| `VESICA_API_TOKEN` | the dev bearer token the service requires | `openssl rand -hex 32` |
+What Skynet provisions on the server:
 
-The key pair is generated for this deployment; the public half goes into
-the deploy user's `authorized_keys`, ideally restricted:
+- Docker + the compose plugin; GHCR is public-read for this image (or a
+  `docker login` for the deploy user).
+- `/opt/osint/compose.yaml` matching [`deploy/compose.yaml`](deploy/compose.yaml):
+  image `ghcr.io/uzzysan/osint-investigator:dev`, published on
+  **127.0.0.1:8787** only, data under `/opt/osint/data`, config from
+  `/opt/osint/.env`.
+- `/opt/osint/.env` with at least `VESICA_AUTH_MODE=token` and
+  `VESICA_API_TOKEN=<openssl rand -hex 32>` — created server-side, never
+  shipped through chat or CI. The token is what machines using the API
+  present; Authelia's session gate is the second lock, not a substitute.
+- `/opt/osint/deploy-internal.sh` behaving like the reviewed reference
+  [`deploy/deploy-internal.reference.sh`](deploy/deploy-internal.reference.sh):
+  stop service → cold backup of `/opt/osint/data` (keep 14) →
+  `compose pull && up -d && ps` → 30 s health loop → **rollback to the
+  previous image id** and the last 50 log lines if health never turns 200.
+- Authelia edge rules for `osint.uzzy.cloud` (see below).
 
-```
-restrict,command="" ssh-ed25519 AAAA... vesica-dev-deploy@github-actions
-```
+## Machine access and the Authelia gate
 
-## What the server needs (the contract for Skynet)
+The edge proxy (Authelia at `auth.uzzy.cloud`) currently fronts **every**
+path of both domains: a request without a session gets a 302 to the login
+page. Human users work through the session; machines must not and will not
+be sent through it. The app fits behind this cleanly because Vesica
+enforces its **own** bearer token on the API (`VESICA_AUTH_MODE=token`) —
+the session gate and the application token are two locks for two
+different doors, and neither bypasses the other:
 
-- Debian/Ubuntu x86_64 with **systemd**; a `deploy` SSH user (no sudo
-  needed — the script writes only `/opt/vesica-dev`, `/var/lib/vesica-dev`
-  and `/etc/systemd/system/vesica-dev.service`, so the user needs either
-  write rights to those paths or passwordless sudo limited to them).
-- TLS termination on `osint.uzzy.cloud` → `127.0.0.1:8787` (the service
-  binds loopback only; the bearer token is the second lock, not the first).
-- Outbound nothing; inbound nothing but SSH for deploys and 443 for users.
-
-The deploy script (`scripts/deploy-dev.sh`, run server-side) then does,
-per deployment:
-
-1. creates the `vesica` system user and the directory layout
-   (`/var/lib/vesica-dev` `0750`, owned by it),
-2. **stops the service and takes a cold backup** of
-   `vesica.sqlite` (+ `-wal`/`-shm`) into `$DATA_DIR/backups`, keeping the
-   fourteen newest,
-3. installs the uploaded binary beside the previous one
-   (`vesica.prev` is kept for rollback),
-4. on **first provisioning only**, writes `/opt/vesica-dev/.env`
-   (`VESICA_AUTH_MODE=token`, the token, loopback bind, data paths) with
-   `0600`; an existing configuration is never rewritten — rotating the
-   token is operator work on the server,
-5. installs the hardened systemd unit (`ProtectSystem=strict`,
-   `NoNewPrivileges`, `PrivateTmp`, no home, only `$DATA_DIR` writable)
-   and restarts the service,
-6. health-checks `GET /api/v1/health` for up to 30 s; **a failing check
-   rolls the binary back** and re-checks before giving up, and the job
-   fails with the last 50 journal lines.
+- `/api/v1/health` — ask Skynet for a **bypass rule for this one path**
+  (and optionally `/api/v1/ready`), so machines can verify liveness. The
+  deploy workflow requires a plain 200 from it; until the rule exists,
+  deployments report `unverified` rather than healthy.
+- `/api/v1/*` — either a bypass (Vesica's bearer token is then the only
+  machine lock — it is required on every other route) or a per-service
+  Authelia credential. The decision is Skynet's/user's; the bypass for
+  health only is the minimum for the deployment pipeline to report truth.
+- The SPA (`/`, `/assets/…`) stays behind the session gate.
 
 ## Case data protection
 
-- The service binds `127.0.0.1` and answers only with a bearer token
-  (`VESICA_AUTH_MODE=token`); TLS and any IP allow-listing live in the
-  reverse proxy Skynet runs.
-- Case data exists only on the server, under `/var/lib/vesica-dev`
-  (`0750`, `vesica` user), plus the pre-deploy backups beside it. Nothing
-  is uploaded from the server, and GitHub never sees case data — the
-  artifacts are binaries, not data.
+- The service publishes on loopback only; TLS termination and the session
+  gate live in Skynet's edge proxy.
+- Case data exists only on the server under `/opt/osint/data`, plus the
+  pre-deploy cold backups. GitHub never sees case data — CI artifacts are
+  container images (code, embedded frontend, no data).
 - The audit log is append-only inside the application regardless of
   deployment (every mutation writes its audit row in the same
   transaction).
 
-## Tested / not tested (honesty section)
+## Status of this environment (honesty section)
 
-- `scripts/deploy-dev.test.sh` runs the deploy script end-to-end four
-  times in a sandbox (fake `systemctl`/`curl`/`install`): first deploy
-  with provisioning and backup, redeploy leaving operator config alone,
-  failing health check rolling back, and a single health flap absorbed by
-  the retry loop. All four pass.
-- What the sandbox cannot test: real SSH, real systemd and TLS — the
-  first real deployment proves those, and that is why the reviewer
-  approval gate exists before the first one happens.
+- **Verified from outside (2026-12-16)**: DNS `osint.uzzy.cloud` →
+  `217.182.74.51`; HTTPS answers `302 → auth.uzzy.cloud` on every path
+  including `/api/v1/health` — the Authelia gate is live, and nothing
+  behind it has been checked yet. **The nginx/Authelia stub is not the
+  application**; "deployed" will only be said after `/api/v1/health`
+  returns a plain 200 with a Vesica JSON body.
+- The image build itself was exercised locally (`docker build`) on the
+  same commit this document ships in; the first real deployment is gated
+  on: server contract above, repository secrets (`DEPLOY_SSH_HOST`,
+  `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY`), the protected `dev` environment,
+  and the Authelia health bypass.
+- The earlier SSH-script design (systemd unit, server-side script shipped
+  over SSH) was replaced by this compose contract when the forced-command
+  constraint landed; `scripts/deploy-dev.sh` and its sandbox test were
+  removed as obsolete rather than kept half-alive.

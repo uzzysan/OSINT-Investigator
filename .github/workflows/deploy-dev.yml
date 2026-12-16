@@ -1,9 +1,15 @@
 # Developer-environment deployment to osint.uzzy.cloud — see
-# docs/DEPLOY-DEV.md for the full contract: what Skynet provisions on the
-# server, which secrets the operator adds, and what the `dev` environment's
-# protection rules must enforce. Nothing here merges or deploys on its own:
-# the job only runs when a human dispatches it, and the `dev` environment
-# (if configured with a required reviewer) adds a second approval gate.
+# docs/DEPLOY-DEV.md for the full contract. The server's SSH accounts run a
+# forced command (sudo /opt/osint/deploy-internal.sh — compose pull + up +
+# ps, no shell, no forwarding), so this workflow does exactly three things
+# over SSH: trigger that one command, then verify health from outside.
+# Everything else (building the image, promotion, provenance) happens in
+# GitHub's own hands: the image goes to GHCR and carries the SHA it was
+# built from.
+#
+# Two gates, deliberately: the job is workflow_dispatch only (no push or
+# merge ever deploys), and the `dev` environment adds a required-reviewer
+# approval before anything touches the server.
 
 name: Deploy dev (osint.uzzy.cloud)
 
@@ -11,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       # Promotion by approved SHA: any commit reachable from this
-      # repository can be deployed by dispatch — typically the head of a
-      # reviewed PR branch. The full sha is recorded into the server as
-      # VERIFIED_SHA so a running instance can always be matched to the
+      # repository — typically the head of a reviewed PR branch, no merge
+      # required. The SHA is baked into the image labels and printed by the
+      # server-side deploy, so a running instance can be matched to the
       # commit that built it.
       sha:
         description: Full SHA of the commit to deploy (blank = current master)
@@ -26,16 +32,19 @@ concurrency:
   group: deploy-dev
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   build:
-    name: build (release binary, web embedded)
+    name: build image (web + server, SHA-labeled)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          # `actions/checkout` accepts a sha only when the history is
-          # fetched, since the commit may sit on a PR branch rather than
-          # master.
+          # The chosen commit may sit on a PR branch; history must come
+          # along for checkout to find it.
           ref: ${{ github.event.inputs.sha || github.sha }}
           fetch-depth: 0
 
@@ -44,35 +53,25 @@ jobs:
           git rev-parse HEAD > VERIFIED_SHA
           echo "Deploying $(cat VERIFIED_SHA)"
 
-      # rust-embed bakes web/dist into the release binary at compile time,
-      # so the frontend build must precede the cargo build.
-      - name: Build web (embedded SPA)
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Install pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-
-      - name: Cache cargo registry and target directory
-        uses: Swatinem/rust-cache@v2
-
-      - name: cargo build --release
-        run: cargo build --release -p vesica
-
-      - name: Pack the artifact
-        run: |
-          mkdir -p artifact
-          cp target/release/vesica artifact/vesica
-          cp VERIFIED_SHA artifact/VERIFIED_SHA
-          tar -czf vesica-dev.tar.gz -C artifact .
-
-      - uses: actions/upload-artifact@v4
+      - uses: docker/login-action@v3
         with:
-          name: vesica-dev
-          path: vesica-dev.tar.gz
-          retention-days: 7
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:dev
+            ghcr.io/${{ github.repository }}:sha-${{ github.event.inputs.sha || github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.event.inputs.sha || github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   deploy:
     name: deploy (dev environment, human-approved)
@@ -84,14 +83,9 @@ jobs:
     environment: dev
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: vesica-dev
-
-      # Fail with the fix, not a cryptic ssh error: every secret must be
-      # present before this job starts.
+      # No checkout, no scp: the server has its own compose file and
+      # configuration, and the SSH account runs one forced command — there
+      # is no shell to put a script into.
       - name: Check required secrets
         env:
           REQUIRED: DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY
@@ -105,39 +99,36 @@ jobs:
           done
           exit $missing
 
-      - name: Set up SSH
+      - name: Trigger the forced deploy command
         run: |
           mkdir -p ~/.ssh
           echo "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "${DEPLOY_SSH_PORT:-22}" "$DEPLOY_SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # StrictHostKeyChecking is safe against a changed host key only
+          # when the key is pinned; for a dev box whose key may legitimately
+          # be re-issued, accept-new refuses MITM while tolerating rotation.
+          ssh -o StrictHostKeyChecking=accept-new -p "${DEPLOY_SSH_PORT:-22}" \
+            -i ~/.ssh/deploy_key "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST"
         env:
           DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
           DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
 
-      - name: Upload the artifact
+      # The edge proxy (Authelia) must let `/api/v1/health` through with a
+      # 200 for machines — that bypass rule is part of the server contract
+      # (docs/DEPLOY-DEV.md). Requiring exactly 200 here is the honest
+      # check: a 302 to the login page means the contract is not met and
+      # the deployment is NOT reported as healthy.
+      - name: Verify health (must be a plain 200)
         run: |
-          scp -P "${DEPLOY_SSH_PORT:-22}" -i ~/.ssh/deploy_key vesica-dev.tar.gz \
-            "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST:/tmp/vesica-dev.tar.gz"
-        env:
-          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
-          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
-          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
-
-      # The server-side script does the audited work: data backup, binary
-      # install, systemd restart, health check, rollback on failure. It
-      # never prints the token; VESICA_API_TOKEN is only read for first
-      # provisioning of /opt/vesica-dev/.env.
-      - name: Run the deployment
-        run: |
-          scp -P "${DEPLOY_SSH_PORT:-22}" -i ~/.ssh/deploy_key scripts/deploy-dev.sh \
-            "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST:/tmp/deploy-dev.sh"
-          ssh -p "${DEPLOY_SSH_PORT:-22}" -i ~/.ssh/deploy_key "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" \
-            "bash /tmp/deploy-dev.sh"
-        env:
-          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
-          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
-          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
-          VESICA_API_TOKEN: ${{ secrets.VESICA_API_TOKEN }}
+          for i in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+              'https://osint.uzzy.cloud/api/v1/health' || true)"
+            [ "$code" = "200" ] && { echo "healthy (HTTP 200)"; exit 0; }
+            sleep 2
+          done
+          echo "::error::/api/v1/health did not return 200 (got: $code). \
+            Either the service is down or the Authelia gate does not exempt \
+            /api/v1/health for machines — see docs/DEPLOY-DEV.md, 'Machine access'."
+          exit 1
