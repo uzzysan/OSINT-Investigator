@@ -5,6 +5,44 @@ resume without archaeology.
 
 ---
 
+## 2026-12-16 (later) — CI fix + dev-deployment pipeline on `feat/dev-deploy`
+
+**Found while wiring the dev environment**: `ci.yml` has been sitting at the
+repository root, where GitHub Actions never looks — the whole CI pipeline
+(fmt, clippy, tests, check-deps, cargo-deny, gitleaks, web build) was
+written in ticket 05 and has never run. Moved to
+`.github/workflows/ci.yml` unchanged; it will fire on this branch's PR and
+on every future one.
+
+**Done**
+
+- **`.github/workflows/deploy-dev.yml`** — manual-dispatch deployment of a
+  **chosen SHA** to osint.uzzy.cloud (Skynet provisions the server): build
+  job (web dist → release binary, `VERIFIED_SHA` recorded into the
+  artifact), `dev` environment job protected by a required reviewer,
+  secrets guarded with named errors, SSH known_hosts pinned on the fly.
+- **`scripts/deploy-dev.sh`** — the server-side contract: cold backup of
+  the case database before every deploy, binary install with the previous
+  one kept, first-provisioning-only `.env` (token auth, loopback bind,
+  `0750` data dirs), hardened systemd unit, 30 s health check with
+  **automatic rollback** to the previous binary. An existing server
+  configuration is never rewritten.
+- **`scripts/deploy-dev.test.sh`** — four sandbox scenarios through fake
+  `systemctl`/`curl`/`install`: first deploy, redeploy leaving operator
+  config untouched, failing health rolling back, a health flap retried.
+  All pass.
+- **`docs/DEPLOY-DEV.md`** — the full contract: the two approval gates
+  (manual dispatch + protected `dev` environment), the secrets table, what
+  Skynet provisions, case-data protection (token auth, loopback bind, no
+  case data in GitHub, artifacts are binaries only).
+
+**Not deployed yet, deliberately**: DNS for osint.uzzy.cloud does not
+resolve and the repository secrets do not exist — the first real
+deployment waits on Skynet's server contract and the operator adding the
+secrets. Nothing merges, nothing deploys until then.
+
+---
+
 ## 2026-09-10 (later still) — Ticket 11 done; the repository is on GitHub
 
 **Done**

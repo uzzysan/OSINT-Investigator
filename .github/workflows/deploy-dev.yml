@@ -1,0 +1,143 @@
+# Developer-environment deployment to osint.uzzy.cloud — see
+# docs/DEPLOY-DEV.md for the full contract: what Skynet provisions on the
+# server, which secrets the operator adds, and what the `dev` environment's
+# protection rules must enforce. Nothing here merges or deploys on its own:
+# the job only runs when a human dispatches it, and the `dev` environment
+# (if configured with a required reviewer) adds a second approval gate.
+
+name: Deploy dev (osint.uzzy.cloud)
+
+on:
+  workflow_dispatch:
+    inputs:
+      # Promotion by approved SHA: any commit reachable from this
+      # repository can be deployed by dispatch — typically the head of a
+      # reviewed PR branch. The full sha is recorded into the server as
+      # VERIFIED_SHA so a running instance can always be matched to the
+      # commit that built it.
+      sha:
+        description: Full SHA of the commit to deploy (blank = current master)
+        required: false
+        default: ''
+
+# One deployment at a time; queued, never cancelled — a half-deployed dev
+# server is worse than a late one.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (release binary, web embedded)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # `actions/checkout` accepts a sha only when the history is
+          # fetched, since the commit may sit on a PR branch rather than
+          # master.
+          ref: ${{ github.event.inputs.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Record the deployed SHA
+        run: |
+          git rev-parse HEAD > VERIFIED_SHA
+          echo "Deploying $(cat VERIFIED_SHA)"
+
+      # rust-embed bakes web/dist into the release binary at compile time,
+      # so the frontend build must precede the cargo build.
+      - name: Build web (embedded SPA)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache cargo registry and target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --release
+        run: cargo build --release -p vesica
+
+      - name: Pack the artifact
+        run: |
+          mkdir -p artifact
+          cp target/release/vesica artifact/vesica
+          cp VERIFIED_SHA artifact/VERIFIED_SHA
+          tar -czf vesica-dev.tar.gz -C artifact .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesica-dev
+          path: vesica-dev.tar.gz
+          retention-days: 7
+
+  deploy:
+    name: deploy (dev environment, human-approved)
+    needs: build
+    # The `dev` environment carries the protection rules: a required
+    # reviewer means every deployment — including this one — waits for an
+    # explicit approval in the Actions UI before any command touches the
+    # server. Configure it once in Settings → Environments → dev.
+    environment: dev
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vesica-dev
+
+      # Fail with the fix, not a cryptic ssh error: every secret must be
+      # present before this job starts.
+      - name: Check required secrets
+        env:
+          REQUIRED: DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY
+        run: |
+          missing=0
+          for name in $REQUIRED; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::secret $name is not set — see docs/DEPLOY-DEV.md"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${DEPLOY_SSH_PORT:-22}" "$DEPLOY_SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+
+      - name: Upload the artifact
+        run: |
+          scp -P "${DEPLOY_SSH_PORT:-22}" -i ~/.ssh/deploy_key vesica-dev.tar.gz \
+            "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST:/tmp/vesica-dev.tar.gz"
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+
+      # The server-side script does the audited work: data backup, binary
+      # install, systemd restart, health check, rollback on failure. It
+      # never prints the token; VESICA_API_TOKEN is only read for first
+      # provisioning of /opt/vesica-dev/.env.
+      - name: Run the deployment
+        run: |
+          scp -P "${DEPLOY_SSH_PORT:-22}" -i ~/.ssh/deploy_key scripts/deploy-dev.sh \
+            "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST:/tmp/deploy-dev.sh"
+          ssh -p "${DEPLOY_SSH_PORT:-22}" -i ~/.ssh/deploy_key "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" \
+            "bash /tmp/deploy-dev.sh"
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          VESICA_API_TOKEN: ${{ secrets.VESICA_API_TOKEN }}
