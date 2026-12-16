@@ -22,16 +22,13 @@ feature-depth = 1
 # ---------------------------------------------------------------------------
 [advisories]
 db-urls = ["https://github.com/rustsec/advisory-db"]
-ignore = [
-    # RUSTSEC-2023-0089: atomic-polyfill is marked unmaintained (not a
-    # vulnerability) by its own author, who points to `portable-atomic` as
-    # the replacement. It reaches us as heapless -> postcard ->
-    # phonenumber (build-dependency, code-generation only, never in the
-    # shipped binary) -> vesica-core. phonenumber 0.3 pins this transitively
-    # and offers no feature to swap it out; revisit on a phonenumber upgrade
-    # that drops it.
-    { id = "RUSTSEC-2023-0089", reason = "unmaintained notice only, reached via a build-dependency (phonenumber's codegen), not in the shipped binary" },
-]
+# No exemptions today: the resolved graph carries no advisory-matched crate.
+# RUSTSEC-2023-0089 (atomic-polyfill unmaintained) used to reach us through
+# heapless -> postcard -> phonenumber's codegen; phonenumber 0.3.10 no longer
+# pulls that path, so the exemption stopped matching and cargo-deny flagged the
+# stale entry itself. If atomic-polyfill returns, add the exemption back with a
+# reason rather than silencing the whole advisory check.
+ignore = []
 
 # ---------------------------------------------------------------------------
 # licenses: every crate in the resolved graph must carry one of these.
