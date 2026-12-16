@@ -17,29 +17,44 @@ on every future one.
 **Done**
 
 - **`.github/workflows/deploy-dev.yml`** — manual-dispatch deployment of a
-  **chosen SHA** to osint.uzzy.cloud (Skynet provisions the server): build
-  job (web dist → release binary, `VERIFIED_SHA` recorded into the
-  artifact), `dev` environment job protected by a required reviewer,
-  secrets guarded with named errors, SSH known_hosts pinned on the fly.
-- **`scripts/deploy-dev.sh`** — the server-side contract: cold backup of
-  the case database before every deploy, binary install with the previous
-  one kept, first-provisioning-only `.env` (token auth, loopback bind,
-  `0750` data dirs), hardened systemd unit, 30 s health check with
-  **automatic rollback** to the previous binary. An existing server
-  configuration is never rewritten.
-- **`scripts/deploy-dev.test.sh`** — four sandbox scenarios through fake
-  `systemctl`/`curl`/`install`: first deploy, redeploy leaving operator
-  config untouched, failing health rolling back, a health flap retried.
-  All pass.
+  **chosen SHA** to osint.uzzy.cloud (Skynet provisions the server):
+  builds the container image (web dist embedded by rust-embed, revision in
+  the OCI label) and pushes it to GHCR as `:dev` and `:sha-<SHA>`; the
+  `dev` environment job (required reviewer) fires the server's forced
+  command and then verifies `/api/v1/health` from outside, demanding a
+  plain 200 — a 302 from the Authelia edge gate counts as **not verified**,
+  never as healthy.
+- **`Dockerfile`** — three stages: node builds the SPA, rust bakes it into
+  the release binary, bookworm-slim runs it as uid 1000 with `/data` on a
+  volume owned by that user. Exercised locally: `docker build` succeeds and
+  the container serves `/api/v1/health` 200, refuses API calls without the
+  bearer token (401), applies migrations on first start.
+- **`deploy/compose.yaml`** and **`deploy/deploy-internal.reference.sh`** —
+  the reviewed contract for Skynet's forced command (`sudo
+  /opt/osint/deploy-internal.sh`): loopback-only port mapping, cold backup
+  of the case data before every pull, 30 s health loop with rollback to
+  the previous image id.
 - **`docs/DEPLOY-DEV.md`** — the full contract: the two approval gates
-  (manual dispatch + protected `dev` environment), the secrets table, what
-  Skynet provisions, case-data protection (token auth, loopback bind, no
-  case data in GitHub, artifacts are binaries only).
+  (manual dispatch + protected `dev` environment), the secrets table
+  (`DEPLOY_SSH_HOST/USER/KEY` only — the application token lives in the
+  server's `.env`, never in CI), the Authelia edge rules (bypass for
+  `/api/v1/health`, machine access via the app's own bearer token, session
+  gate stays on the SPA), case-data protection.
 
-**Not deployed yet, deliberately**: DNS for osint.uzzy.cloud does not
-resolve and the repository secrets do not exist — the first real
-deployment waits on Skynet's server contract and the operator adding the
-secrets. Nothing merges, nothing deploys until then.
+An earlier design that shipped a server-side script over SSH and wrote a
+systemd unit was replaced by the compose contract when the forced-command
+constraint landed; `scripts/deploy-dev.sh` and its sandbox test were
+removed rather than kept half-alive. The working tree lives on C: for now
+— drive D: disappeared from the OS mid-session (single visible disk,
+large partition gone), the clone at
+`OpenBot/Agents/…/work/vesica` is the source of truth until it returns.
+
+**Not deployed yet, deliberately**: the server serves an Authelia/nginx
+stub (302 → auth.uzzy.cloud on every path, verified from outside), the
+repository secrets do not exist, and the health-bypass rule is not set —
+the first real deployment waits on Skynet completing the contract in
+docs/DEPLOY-DEV.md and the operator adding the secrets. Nothing merges,
+nothing deploys until then.
 
 ---
 
