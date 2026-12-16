@@ -123,11 +123,17 @@ neighbours at depth 3, and asserts the audit log is complete.
 
 *Goal: agents can use the thing before humans can.*
 
-- [ ] DTOs separate from domain types; RFC 9457 problem responses with `fix`
-- [ ] Case, entity, relation CRUD endpoints (`docs/06-http-api.md`)
-- [ ] Graph and neighbours endpoints
+- [~] DTOs separate from domain types; RFC 9457 problem responses with `fix`
+      (problem mapping with `fix` verbatim is done; the wire currently reuses
+      the domain types' serde derives for read models, request bodies are
+      handler-level DTOs)
+- [~] Case, entity, relation CRUD endpoints (`docs/06-http-api.md`)
+      (list/create/read/delete everywhere; PATCH for cases and entities;
+      relation PATCH, restore endpoints and `X-Actor`/`Idempotency-Key` still open)
+- [x] Graph and neighbours endpoints (bounded, `truncated` + `node_budget` on
+      every response)
 - [ ] Search endpoint: FTS + fuzzy pass
-- [ ] Schema endpoints
+- [x] Schema endpoints (read-only catalogue for the creation forms)
 - [ ] `X-Actor` handling; `Idempotency-Key` support
 - [ ] Auth middleware: `solo` and `token` modes, one layer, every route
 - [ ] SSE `/events` with change publication from the write path
@@ -148,17 +154,25 @@ using only the tool list, with no other documentation.
 
 *Goal: the part people judge the product by.*
 
-- [ ] Ship the design tokens from [`docs/10-design-system.md`](docs/10-design-system.md) as CSS custom properties + Tailwind theme; self-host and subset the three font families
-- [ ] App shell: case switcher, navigation, command palette, keyboard shortcuts
-- [ ] Case list and case dashboard
-- [ ] Graph canvas: Sigma.js + graphology, WebGL rendering
+First slice landed 2026-12-16 (`feat/web-case-workspace`): the case workspace
+— graph canvas and relations list over one shared inspector, keyboard
+navigation, responsive below 760 px with a separate detail view, creation
+forms for entities and relations reading the schema catalogue. The canvas is
+deliberately dependency-free SVG with a deterministic ring layout that
+settles once (10.6), not Sigma.js/ForceAtlas2 — that upgrade stays open
+below and is worth it when cases outgrow a few hundred nodes.
+
+- [~] Ship the design tokens from [`docs/10-design-system.md`](docs/10-design-system.md) as CSS custom properties + Tailwind theme; self-host and subset the three font families (tokens, motion, contrast modes done; fonts still system-stack)
+- [~] App shell: case switcher, navigation, command palette, keyboard shortcuts (hash routing, keyboard nav, skip link; palette and shortcuts help pending)
+- [x] Case list and case dashboard (list with create; dashboard stats pending)
+- [~] Graph canvas: SVG ring layout, no dependency — Sigma.js + graphology, WebGL rendering remains the upgrade path
 - [ ] ForceAtlas2 layout in a Web Worker; pin/unpin; persisted manual positions
 - [ ] Alternative layouts: hierarchical, circular, grid
-- [ ] Node and edge styling by schema, confidence and selection
+- [x] Node and edge styling by schema, confidence and selection (colour = schema hue, border style = confidence, size = degree, halo = selection)
 - [ ] Selection, box-select, expand N hops, collapse, hide, focus
-- [ ] Inspector panel: view and edit entity/relation properties in place
-- [ ] Entity creation flow: schema picker, dynamic property form by type
-- [ ] Canvas filters (schema, tag, confidence, date, text) preserving positions
+- [~] Inspector panel: view and edit entity/relation properties in place (one shared inspector for both views, read-only; in-place editing pending)
+- [x] Entity creation flow: schema picker, dynamic property form by type (+ the relation creation form; interval editing pending)
+- [~] Canvas filters (schema, tag, confidence, date, text) preserving positions (text filter done; layout is static so positions cannot drift)
 - [ ] Path finding UI between two selected nodes
 - [ ] Table view with virtualised rows and per-schema columns
 - [ ] Global search UI with case attribution

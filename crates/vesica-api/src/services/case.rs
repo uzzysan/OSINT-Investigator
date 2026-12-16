@@ -205,7 +205,7 @@ pub struct CaseList {
 }
 
 /// A request to destroy a Case and everything in it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PurgeCase {
     /// The Case to destroy.
     pub case_id: String,

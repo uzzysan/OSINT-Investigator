@@ -5,6 +5,62 @@ resume without archaeology.
 
 ---
 
+## 2026-12-16 — First slice of the web workspace (API + UI) on `feat/web-case-workspace`
+
+**Done**
+
+- **The REST surface the workspace needs** (`crates/vesica-api/src/api/`):
+  cases, entities (create chains tags and an optional citing Source — each its
+  own audited act), relations, sources, citations, the schema catalogue, and
+  the two graph endpoints (`/cases/{id}/graph`, `/entities/{id}/neighbours`).
+  Handlers are thin adapters over `Services`; the only stateful addition is
+  `AppState.services`, built from the same `Db` with the built-in ontology.
+  Service errors map to RFC 9457 problem bodies whose `fix` reaches the
+  caller verbatim; `limit`/`offset` and the tri-state optional field
+  (`absent` = keep, `null` = clear) live in `api/params.rs`.
+- **Both graph responses carry `truncated` and `node_budget`.** The canvas
+  renders a partial answer as *partial*, per the design system's rule that a
+  page is never mistaken for the whole truth.
+- **The workspace UI** (`web/src/`): hash-routed case list and case
+  workspace; the graph canvas (dependency-free SVG, deterministic ring
+  layout that settles once and never drifts) beside a relations list — the
+  list is the canvas's table equivalent; **one shared inspector** that both
+  views open, showing an Entity's properties/tags/sources with unsourced
+  marks or a Relation as subject → relation → object with its citation;
+  keyboard throughout (arrows move the selection, Enter opens, Esc clears,
+  G/L switch views, N/R open the creation forms); below 760 px the list is
+  the default and a selection opens a separate detail view that restores
+  focus, filter and selection on the way back. Design tokens from
+  `docs/10-design-system.md` incl. reduced-motion and prefers-contrast
+  modes.
+- **Creation flows in the browser**: entity (schema picker with the
+  concrete schemas from `/v1/schemas`, per-property inputs, confidence,
+  optional Source that is created and cited in the same flow) and relation
+  (endpoint picker over the case's entities). Both land in the graph
+  immediately after a reload of the bounded graph query.
+
+**Verified**: 50 `vesica-api` tests incl. 5 new router-level tests walking
+the workspace's actual flow (create case → entities with tags+source →
+relation → graph, plus the problem responses and the API 404 fallback);
+`cargo fmt --check` and `clippy -D warnings` clean; the whole workspace
+compiles and all suites pass. `web`: `tsc && vite build` and `oxlint` clean.
+End-to-end smoke on the dev binary: health/ready, SPA served from the
+embedded assets, and a scripted browser pass (Playwright + system Edge)
+that created an Entity with a Source and a Relation **through the UI forms**
+and read them back in both views — screenshots under
+`raporty/vesica-ui-20261216/` in the agent's workspace, not the repo.
+
+**Deliberate scope choices**: the canvas is SVG, not Sigma.js/ForceAtlas2
+(no new dependency before cases outgrow a few hundred nodes; the PLAN box
+stays open); relation PATCH/restore endpoints, search, `X-Actor`,
+`Idempotency-Key`, SSE and the MCP surface remain open M2 work.
+
+**Next action**: tickets 12–15 are still the M1 frontier and independent of
+this slice; the natural M2 continuations are relation PATCH + restore
+endpoints and the actor header.
+
+---
+
 ## 2026-09-10 (later still) — Ticket 11 done; the repository is on GitHub
 
 **Done**

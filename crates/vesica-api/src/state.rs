@@ -6,6 +6,7 @@ use std::sync::Arc;
 use vesica_store::Db;
 
 use crate::config::AuthConfig;
+use crate::services::{ServiceConfig, Services};
 
 /// State shared across every request. Cheap to clone: `Db` is itself a
 /// clone-cheap handle (see `vesica_store::Db`), and everything else here is
@@ -22,6 +23,11 @@ pub struct AppState {
     /// never silently fall out of sync with the migration set it's meant to
     /// be checking.
     pub(crate) expected_migration_version: i64,
+    /// The application service layer every handler is a thin adapter over.
+    /// Built once here against the same `Db` and the built-in ontology;
+    /// when the composition root grows transport-agnostic service
+    /// configuration, it is threaded through `new` rather than rebuilt.
+    pub(crate) services: Services,
 }
 
 impl AppState {
@@ -31,11 +37,13 @@ impl AppState {
             .map(|m| m.version)
             .max()
             .unwrap_or(0);
+        let services = Services::with_builtin_schemas(db.clone(), ServiceConfig::default());
         AppState {
             db,
             blob_dir: Arc::new(blob_dir),
             auth: Arc::new(auth),
             expected_migration_version,
+            services,
         }
     }
 }
