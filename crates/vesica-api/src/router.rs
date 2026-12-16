@@ -65,8 +65,9 @@ pub fn build_router(state: AppState) -> Router {
             get(api::list_sources).post(api::create_source),
         )
         .route("/v1/citations", post(api::cite_source))
-        // The canvas.
+        // The canvas and the ontology the creation forms read.
         .route("/v1/cases/{case_id}/graph", get(api::case_graph))
+        .route("/v1/schemas", get(api::list_schemas))
         .fallback(api_not_found);
 
     Router::new()

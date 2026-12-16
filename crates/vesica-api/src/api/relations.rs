@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 
 use crate::api::params::PageParams;
@@ -105,6 +105,9 @@ pub(crate) async fn delete_relation(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    state.services.delete_relation(&id, &Actor::analyst()).await?;
+    state
+        .services
+        .delete_relation(&id, &Actor::analyst())
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -5,7 +5,7 @@
 
 use axum::body::to_bytes;
 use axum::http::{Request, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::config::AuthConfig;
@@ -13,11 +13,13 @@ use crate::router::build_router;
 use crate::state::AppState;
 
 async fn test_app() -> axum::Router {
-    let store = vesica_store::testing::test_store().await.expect("test store");
+    let store = vesica_store::testing::test_store()
+        .await
+        .expect("test store");
     // Leak so the TempDir (and the sqlite file under it) outlives the test.
     let store: &'static vesica_store::testing::TestStore = Box::leak(Box::new(store));
     let blob_dir = tempfile::TempDir::new().unwrap();
-    let state = AppState::new(store.db.clone(), blob_dir.into_path(), AuthConfig::Solo);
+    let state = AppState::new(store.db.clone(), blob_dir.keep(), AuthConfig::Solo);
     build_router(state)
 }
 
@@ -33,17 +35,15 @@ async fn send(app: axum::Router, request: Request<axum::body::Body>) -> (StatusC
     (status, json)
 }
 
-fn request<'a>(
-    method: &'static str,
-    uri: &'a str,
-    body: Option<Value>,
-) -> Request<axum::body::Body> {
+fn request(method: &'static str, uri: &str, body: Option<Value>) -> Request<axum::body::Body> {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
         .header("content-type", "application/json");
     match body {
-        Some(body) => builder.body(axum::body::Body::from(body.to_string())).unwrap(),
+        Some(body) => builder
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap(),
         None => builder.body(axum::body::Body::empty()).unwrap(),
     }
 }
@@ -99,7 +99,11 @@ async fn an_entity_round_trips_with_tags_citations_and_shows_in_the_graph() {
 
     let (status, case) = send(
         app.clone(),
-        request("POST", "/api/v1/cases", Some(json!({ "name": "Warsaw logistics" }))),
+        request(
+            "POST",
+            "/api/v1/cases",
+            Some(json!({ "name": "Warsaw logistics" })),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{case}");
@@ -208,7 +212,11 @@ async fn listing_relations_and_sources_reports_when_they_were_cut_short() {
     let app = test_app().await;
     let (_, case) = send(
         app.clone(),
-        request("POST", "/api/v1/cases", Some(json!({ "name": "Small case" }))),
+        request(
+            "POST",
+            "/api/v1/cases",
+            Some(json!({ "name": "Small case" })),
+        ),
     )
     .await;
     let case_id = case["id"].as_str().unwrap().to_string();

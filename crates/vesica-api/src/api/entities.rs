@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 
-use crate::api::params::{patch, MaybeField, PageParams};
+use crate::api::params::{MaybeField, PageParams, patch};
 use crate::api::problem::ApiError;
 use crate::services::{
     Actor, CiteSource, CiteTarget, Confidence, CreateEntity, CreateSource, EntityQuery, SourceKind,
@@ -199,6 +199,9 @@ pub(crate) async fn restore_entity(
     Path(id): Path<String>,
 ) -> Result<Json<crate::services::Entity>, ApiError> {
     Ok(Json(
-        state.services.restore_entity(&id, &Actor::analyst()).await?,
+        state
+            .services
+            .restore_entity(&id, &Actor::analyst())
+            .await?,
     ))
 }

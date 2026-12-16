@@ -3,9 +3,9 @@
 //! `fix` string the service layer wrote for a self-correcting agent
 //! survives to the caller verbatim.
 
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::json;
 
 use crate::services::ServiceError;
@@ -27,13 +27,18 @@ impl IntoResponse for ApiError {
         let err = self.0;
         let (status, title) = match &err {
             ServiceError::NotFound { .. } => (StatusCode::NOT_FOUND, "No such resource"),
-            ServiceError::Validation { .. } => {
-                (StatusCode::UNPROCESSABLE_ENTITY, "The request was understood and refused")
-            }
-            ServiceError::Conflict { .. } => (StatusCode::CONFLICT, "The request clashes with what is stored"),
-            ServiceError::ConfirmationRequired { .. } => {
-                (StatusCode::BAD_REQUEST, "A destructive operation was not confirmed")
-            }
+            ServiceError::Validation { .. } => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The request was understood and refused",
+            ),
+            ServiceError::Conflict { .. } => (
+                StatusCode::CONFLICT,
+                "The request clashes with what is stored",
+            ),
+            ServiceError::ConfirmationRequired { .. } => (
+                StatusCode::BAD_REQUEST,
+                "A destructive operation was not confirmed",
+            ),
             ServiceError::Inconsistent(_) | ServiceError::Store(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "The store failed")
             }

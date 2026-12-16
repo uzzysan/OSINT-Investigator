@@ -1,9 +1,9 @@
 //! Source endpoints: list with citations, create, and cite a Source on an
 //! Entity, a Relation or one Property value.
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 
 use crate::api::entities::SourceBody;

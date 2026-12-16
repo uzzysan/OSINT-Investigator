@@ -1,11 +1,11 @@
 //! Case endpoints: list, create, read, update, soft delete and purge.
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 
-use crate::api::params::{patch, MaybeField, PageParams};
+use crate::api::params::{MaybeField, PageParams, patch};
 use crate::api::problem::ApiError;
 use crate::services::{Actor, CaseQuery, CaseStatusFilter, CreateCase, PurgeCase, UpdateCase};
 use crate::state::AppState;
