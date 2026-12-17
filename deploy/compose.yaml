@@ -1,0 +1,14 @@
+# The dev-environment composition the server runs — Skynet's
+# /opt/osint/compose.yaml should match this. The service binds loopback on
+# the host only; TLS and the Authelia session gate live in the edge proxy,
+# and the application's bearer token is the machine-facing lock.
+services:
+  vesica:
+    image: ghcr.io/uzzysan/osint-investigator:dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    env_file:
+      - /opt/osint/.env
+    volumes:
+      - /opt/osint/data:/data

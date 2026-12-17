@@ -5,6 +5,59 @@ resume without archaeology.
 
 ---
 
+## 2026-12-16 (later) — CI fix + dev-deployment pipeline on `feat/dev-deploy`
+
+**Found while wiring the dev environment**: `ci.yml` has been sitting at the
+repository root, where GitHub Actions never looks — the whole CI pipeline
+(fmt, clippy, tests, check-deps, cargo-deny, gitleaks, web build) was
+written in ticket 05 and has never run. Moved to
+`.github/workflows/ci.yml` unchanged; it will fire on this branch's PR and
+on every future one.
+
+**Done**
+
+- **`.github/workflows/deploy-dev.yml`** — manual-dispatch deployment of a
+  **chosen SHA** to osint.uzzy.cloud (Skynet provisions the server):
+  builds the container image (web dist embedded by rust-embed, revision in
+  the OCI label) and pushes it to GHCR as `:dev` and `:sha-<SHA>`; the
+  `dev` environment job (required reviewer) fires the server's forced
+  command and then verifies `/api/v1/health` from outside, demanding a
+  plain 200 — a 302 from the Authelia edge gate counts as **not verified**,
+  never as healthy.
+- **`Dockerfile`** — three stages: node builds the SPA, rust bakes it into
+  the release binary, bookworm-slim runs it as uid 1000 with `/data` on a
+  volume owned by that user. Exercised locally: `docker build` succeeds and
+  the container serves `/api/v1/health` 200, refuses API calls without the
+  bearer token (401), applies migrations on first start.
+- **`deploy/compose.yaml`** and **`deploy/deploy-internal.reference.sh`** —
+  the reviewed contract for Skynet's forced command (`sudo
+  /opt/osint/deploy-internal.sh`): loopback-only port mapping, cold backup
+  of the case data before every pull, 30 s health loop with rollback to
+  the previous image id.
+- **`docs/DEPLOY-DEV.md`** — the full contract: the two approval gates
+  (manual dispatch + protected `dev` environment), the secrets table
+  (`DEPLOY_SSH_HOST/USER/KEY` only — the application token lives in the
+  server's `.env`, never in CI), the Authelia edge rules (bypass for
+  `/api/v1/health`, machine access via the app's own bearer token, session
+  gate stays on the SPA), case-data protection.
+
+An earlier design that shipped a server-side script over SSH and wrote a
+systemd unit was replaced by the compose contract when the forced-command
+constraint landed; `scripts/deploy-dev.sh` and its sandbox test were
+removed rather than kept half-alive. The working tree lives on C: for now
+— drive D: disappeared from the OS mid-session (single visible disk,
+large partition gone), the clone at
+`OpenBot/Agents/…/work/vesica` is the source of truth until it returns.
+
+**Not deployed yet, deliberately**: the server serves an Authelia/nginx
+stub (302 → auth.uzzy.cloud on every path, verified from outside), the
+repository secrets do not exist, and the health-bypass rule is not set —
+the first real deployment waits on Skynet completing the contract in
+docs/DEPLOY-DEV.md and the operator adding the secrets. Nothing merges,
+nothing deploys until then.
+
+---
+
 ## 2026-09-10 (later still) — Ticket 11 done; the repository is on GitHub
 
 **Done**

@@ -1,0 +1,134 @@
+# Developer-environment deployment to osint.uzzy.cloud — see
+# docs/DEPLOY-DEV.md for the full contract. The server's SSH accounts run a
+# forced command (sudo /opt/osint/deploy-internal.sh — compose pull + up +
+# ps, no shell, no forwarding), so this workflow does exactly three things
+# over SSH: trigger that one command, then verify health from outside.
+# Everything else (building the image, promotion, provenance) happens in
+# GitHub's own hands: the image goes to GHCR and carries the SHA it was
+# built from.
+#
+# Two gates, deliberately: the job is workflow_dispatch only (no push or
+# merge ever deploys), and the `dev` environment adds a required-reviewer
+# approval before anything touches the server.
+
+name: Deploy dev (osint.uzzy.cloud)
+
+on:
+  workflow_dispatch:
+    inputs:
+      # Promotion by approved SHA: any commit reachable from this
+      # repository — typically the head of a reviewed PR branch, no merge
+      # required. The SHA is baked into the image labels and printed by the
+      # server-side deploy, so a running instance can be matched to the
+      # commit that built it.
+      sha:
+        description: Full SHA of the commit to deploy (blank = current master)
+        required: false
+        default: ''
+
+# One deployment at a time; queued, never cancelled — a half-deployed dev
+# server is worse than a late one.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: build image (web + server, SHA-labeled)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The chosen commit may sit on a PR branch; history must come
+          # along for checkout to find it.
+          ref: ${{ github.event.inputs.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Record the deployed SHA
+        run: |
+          git rev-parse HEAD > VERIFIED_SHA
+          echo "Deploying $(cat VERIFIED_SHA)"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:dev
+            ghcr.io/${{ github.repository }}:sha-${{ github.event.inputs.sha || github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.event.inputs.sha || github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: deploy (dev environment, human-approved)
+    needs: build
+    # The `dev` environment carries the protection rules: a required
+    # reviewer means every deployment — including this one — waits for an
+    # explicit approval in the Actions UI before any command touches the
+    # server. Configure it once in Settings → Environments → dev.
+    environment: dev
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout, no scp: the server has its own compose file and
+      # configuration, and the SSH account runs one forced command — there
+      # is no shell to put a script into.
+      - name: Check required secrets
+        env:
+          REQUIRED: DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY
+        run: |
+          missing=0
+          for name in $REQUIRED; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::secret $name is not set — see docs/DEPLOY-DEV.md"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Trigger the forced deploy command
+        run: |
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # StrictHostKeyChecking is safe against a changed host key only
+          # when the key is pinned; for a dev box whose key may legitimately
+          # be re-issued, accept-new refuses MITM while tolerating rotation.
+          ssh -o StrictHostKeyChecking=accept-new -p "${DEPLOY_SSH_PORT:-22}" \
+            -i ~/.ssh/deploy_key "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST"
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+
+      # The edge proxy (Authelia) must let `/api/v1/health` through with a
+      # 200 for machines — that bypass rule is part of the server contract
+      # (docs/DEPLOY-DEV.md). Requiring exactly 200 here is the honest
+      # check: a 302 to the login page means the contract is not met and
+      # the deployment is NOT reported as healthy.
+      - name: Verify health (must be a plain 200)
+        run: |
+          for i in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+              'https://osint.uzzy.cloud/api/v1/health' || true)"
+            [ "$code" = "200" ] && { echo "healthy (HTTP 200)"; exit 0; }
+            sleep 2
+          done
+          echo "::error::/api/v1/health did not return 200 (got: $code). \
+            Either the service is down or the Authelia gate does not exempt \
+            /api/v1/health for machines — see docs/DEPLOY-DEV.md, 'Machine access'."
+          exit 1
