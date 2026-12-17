@@ -33,6 +33,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("auth_mode", "solo"),
     ("api_token", ""),
     ("mcp_http_enabled", "true"),
+    ("wikidata_enabled", "false"),
     ("er_suggest_threshold", "0.62"),
     ("er_strong_threshold", "0.85"),
     ("er_cross_case", "true"),
@@ -132,6 +133,7 @@ pub struct Config {
     pub auth_mode: AuthMode,
     pub api_token: Redacted,
     pub mcp_http_enabled: bool,
+    pub wikidata_enabled: bool,
     pub er_suggest_threshold: f64,
     pub er_strong_threshold: f64,
     pub er_cross_case: bool,
@@ -191,6 +193,7 @@ struct RawConfig {
     auth_mode: String,
     api_token: String,
     mcp_http_enabled: String,
+    wikidata_enabled: String,
     er_suggest_threshold: String,
     er_strong_threshold: String,
     er_cross_case: String,
@@ -226,6 +229,7 @@ impl RawConfig {
             auth_mode: get("auth_mode")?,
             api_token: get("api_token")?,
             mcp_http_enabled: get("mcp_http_enabled")?,
+            wikidata_enabled: get("wikidata_enabled")?,
             er_suggest_threshold: get("er_suggest_threshold")?,
             er_strong_threshold: get("er_strong_threshold")?,
             er_cross_case: get("er_cross_case")?,
@@ -317,6 +321,9 @@ impl RawConfig {
         let mcp_http_enabled =
             parse_bool_field(&mut errors, "mcp_http_enabled", &self.mcp_http_enabled)
                 .unwrap_or(true);
+        let wikidata_enabled =
+            parse_bool_field(&mut errors, "wikidata_enabled", &self.wikidata_enabled)
+                .unwrap_or(false);
         let er_cross_case =
             parse_bool_field(&mut errors, "er_cross_case", &self.er_cross_case).unwrap_or(true);
         let backup_enabled =
@@ -403,6 +410,7 @@ impl RawConfig {
             auth_mode,
             api_token,
             mcp_http_enabled,
+            wikidata_enabled,
             er_suggest_threshold,
             er_strong_threshold,
             er_cross_case,

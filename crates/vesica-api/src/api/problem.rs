@@ -39,6 +39,7 @@ impl IntoResponse for ApiError {
                 StatusCode::BAD_REQUEST,
                 "A destructive operation was not confirmed",
             ),
+            ServiceError::External { .. } => (StatusCode::BAD_GATEWAY, "An external lookup failed"),
             ServiceError::Inconsistent(_) | ServiceError::Store(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "The store failed")
             }
@@ -51,6 +52,7 @@ impl IntoResponse for ApiError {
             ServiceError::Validation { .. } => "validation",
             ServiceError::Conflict { .. } => "conflict",
             ServiceError::ConfirmationRequired { .. } => "confirmation-required",
+            ServiceError::External { .. } => "external",
             ServiceError::Inconsistent(_) | ServiceError::Store(_) => "internal",
         };
         let field = match &err {

@@ -251,6 +251,7 @@ fn run_serve(config: &Config) -> ExitCode {
             port: config.port,
             blob_dir: config.blob_dir.clone(),
             auth,
+            wikidata_enabled: config.wikidata_enabled,
         };
 
         match vesica_api::serve(api_config, db).await {
