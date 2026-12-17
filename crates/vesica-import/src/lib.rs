@@ -9,3 +9,5 @@
 //! Behaviour lands in later tickets.
 
 #![forbid(unsafe_code)]
+
+pub mod wikidata;

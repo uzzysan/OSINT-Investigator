@@ -28,6 +28,10 @@ pub struct AppState {
     /// when the composition root grows transport-agnostic service
     /// configuration, it is threaded through `new` rather than rebuilt.
     pub(crate) services: Services,
+    /// The optional Wikidata lookup gateway. `None` means the deployment
+    /// did not opt into external lookups, and every endpoint that would use
+    /// it refuses with a pointer to the switch.
+    pub(crate) wikidata: Option<Arc<vesica_import::wikidata::WikidataGateway>>,
 }
 
 impl AppState {
@@ -44,6 +48,17 @@ impl AppState {
             auth: Arc::new(auth),
             expected_migration_version,
             services,
+            wikidata: None,
         }
+    }
+
+    /// Opts this state (and therefore this deployment) into external
+    /// Wikidata lookups. Chained after `new` at the composition root.
+    pub(crate) fn with_wikidata(
+        mut self,
+        gateway: Option<Arc<vesica_import::wikidata::WikidataGateway>>,
+    ) -> Self {
+        self.wikidata = gateway;
+        self
     }
 }

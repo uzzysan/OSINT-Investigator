@@ -126,6 +126,18 @@ pub enum ServiceError {
         fix: String,
     },
 
+    /// An outbound lookup the caller explicitly asked for failed outside
+    /// this process — the network, or the remote service misbehaving. Not
+    /// the caller's fault and not fixable by them; transports render it as
+    /// an upstream problem, not as a refused request.
+    #[error("{message}")]
+    External {
+        /// What went wrong, human-readable.
+        message: String,
+        /// What a caller can try instead.
+        fix: String,
+    },
+
     /// A stored row does not satisfy an invariant this code requires — a
     /// `kase.status` that is neither `active` nor `archived`, say. Not the
     /// caller's fault and not fixable by them; it means something wrote to
@@ -158,6 +170,21 @@ impl ServiceError {
         }
     }
 
+    /// Wraps an external-lookup failure (see [`ServiceError::External`]).
+    pub(crate) fn external(message: impl Into<String>, fix: impl Into<String>) -> Self {
+        ServiceError::External {
+            message: message.into(),
+            fix: fix.into(),
+        }
+    }
+
+    pub(crate) fn conflict(message: impl Into<String>, fix: impl Into<String>) -> Self {
+        ServiceError::Conflict {
+            message: message.into(),
+            fix: fix.into(),
+        }
+    }
+
     /// Turns a `vesica-core` validation failure into a service one, keeping
     /// the `fix` string the value layer already wrote — it knows better
     /// than this layer what a valid IBAN or country code looks like.
@@ -187,7 +214,8 @@ impl ServiceError {
         match self {
             ServiceError::Validation { fix, .. }
             | ServiceError::Conflict { fix, .. }
-            | ServiceError::ConfirmationRequired { fix, .. } => Some(fix),
+            | ServiceError::ConfirmationRequired { fix, .. }
+            | ServiceError::External { fix, .. } => Some(fix),
             _ => None,
         }
     }

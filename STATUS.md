@@ -5,6 +5,53 @@ resume without archaeology.
 
 ---
 
+## 2026-12-17 — Optional Wikidata lookup (search → preview → approved import) on `feat/wikidata`
+
+**Done**
+
+- **`vesica-import::wikidata`**: a read-only gateway over the public Wikidata
+  Action API — `wbsearchentities` search and `Special:EntityData` entity
+  preview, English labels. Rate-limited to one outbound request per second,
+  responses cached for ten minutes (≤ 32 entries), ten-second timeout,
+  descriptive User-Agent. The transport is an injected closure (`with_fetch`),
+  so all tests — here and in `vesica-api` — run against fixtures, never a
+  network. Parsing is pure and separately unit-tested.
+- **REST surface** (`crates/vesica-api/src/api/wikidata.rs`), all
+  `POST /v1/cases/{id}/wikidata/{search,preview,import}`: search returns
+  candidate hits; preview shows exactly what an import would record; import
+  chains the same audited `create_entity` + `create_source` + `cite_source`
+  use cases the manual flow uses — Entity captioned with the Wikidata label
+  (plus `name` when the chosen schema declares it), tagged `wikidata:{qid}`,
+  sourced by a Link Source whose URL is the entity record with
+  `retrieved_at` set to now. Importing the same Q-id twice into one case is a
+  409 conflict, not a silent duplicate.
+- **Opt-in at deployment level**: `VESICA_WIKIDATA_ENABLED` (default false,
+  documented in `.env.example`, threaded through `ApiConfig`). With the
+  adapter off, all three endpoints refuse with a 422 problem whose `fix`
+  names the switch. A new `ServiceError::External` maps to a 502 problem for
+  upstream failures; an unknown Q-id is an honest 404.
+- **Privacy shape** (docs/09 policy): nothing calls Wikidata in the
+  background; the only data sent is the search term or Q-id the analyst
+  typed; provenance (entity URL + retrieval time) is recorded on the Source.
+
+**Tests**
+
+- `vesica-import`: fixture-based parse tests, cache hit/miss (TTL), rate-limit
+  spacing, Q-id validation refusing before any request, unknown Q-id →
+  `NotFound`.
+- `vesica-api`: router tests for the full conscious walk (search → preview →
+  import → re-read with tag/source/citation), duplicate-import conflict,
+  malformed Q-id, and the disabled-adapter refusal on all three endpoints.
+
+**In flight / next**
+
+- Statement-level claim import (dates, employer/family) is the natural next
+  slice — see PLAN.md's new "External lookups (opt-in)" section, which also
+  records why Nominatim/HIBP/urlscan/VirusTotal need their own analysis
+  before any code.
+
+---
+
 ## 2026-12-16 — First slice of the web workspace (API + UI) on `feat/web-case-workspace`
 
 **Done**

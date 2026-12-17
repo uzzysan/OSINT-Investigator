@@ -248,6 +248,35 @@ that case exports to a Markdown report a person would actually send.
 
 ---
 
+## External lookups (opt-in) — first slice landed 2026-12-17
+
+*Policy (docs/09): nothing in Vesica reaches an external service in the
+background. Every outbound request is an explicit analyst action, the only
+data that leaves the machine is what the analyst typed, and each adapter is
+off until the deployment turns it on.*
+
+- [x] `WikidataGateway` in `vesica-import`: search + entity preview over the
+      public Action API, 1 request/s rate limit, 10-minute response cache,
+      10-second timeout, descriptive User-Agent; transport is injected, so
+      every test runs without a network
+- [x] REST endpoints under `/v1/cases/{id}/wikidata/` — `search`, `preview`,
+      `import` (the manual approval step) — disabled unless
+      `VESICA_WIKIDATA_ENABLED=true`
+- [x] Import writes an Entity (caption, optional `name`, `wikidata:{qid}`
+      tag) plus a Link Source carrying the entity URL and the retrieval time,
+      cited from the Entity; importing the same Q-id into one case twice is
+      a conflict, not a duplicate
+- [ ] Statement-level claims (e.g. `P569` dates, employer/family relations)
+      mapped through the ontology with per-claim citations
+- [ ] Language negotiation beyond English labels
+- [ ] Further integrations — each needs its own privacy/licence analysis
+      before any code: Nominatim geocoding (opt-in, rate-limited, with
+      attribution per the OSMF policy), HIBP email checks (paid API),
+      urlscan (publicly exposes the submitted URL — conscious-visibility
+      design required), VirusTotal (commercial-use limits)
+
+---
+
 ## M7 — Deployment and hardening
 
 - [ ] `install.sh`: preflight, toolchain detection and optional install, build,

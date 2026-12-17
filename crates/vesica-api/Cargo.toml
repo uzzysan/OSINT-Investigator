@@ -23,6 +23,7 @@ thiserror.workspace = true
 tracing.workspace = true
 rust-embed.workspace = true
 sqlx.workspace = true
+chrono.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

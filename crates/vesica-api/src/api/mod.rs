@@ -12,6 +12,7 @@ mod problem;
 mod relations;
 mod schemas;
 mod sources;
+mod wikidata;
 
 pub(crate) use cases::{create_case, delete_case, get_case, list_cases, update_case};
 pub(crate) use entities::{
@@ -21,6 +22,10 @@ pub(crate) use graph::{case_graph, entity_neighbours};
 pub(crate) use relations::{create_relation, delete_relation, get_relation, list_relations};
 pub(crate) use schemas::list_schemas;
 pub(crate) use sources::{cite_source, create_source, list_sources};
+pub(crate) use wikidata::{wikidata_import, wikidata_preview, wikidata_search};
+
+#[cfg(test)]
+mod wikidata_tests;
 
 #[cfg(test)]
 mod tests;

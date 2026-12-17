@@ -23,6 +23,11 @@ pub struct ApiConfig {
     /// The access-control mode enforced by the single auth middleware layer
     /// — see `06-http-api.md` section 6.4.
     pub auth: AuthConfig,
+    /// Whether the optional, read-only Wikidata lookup endpoints are on.
+    /// Off by default: the only data an enabled adapter sends out is the
+    /// search term or Q-id the analyst typed, but sending anything is a
+    /// deployment decision, not a code default — see `docs/09`.
+    pub wikidata_enabled: bool,
 }
 
 /// The access-control mode from `06-http-api.md` section 6.4: `solo` trusts

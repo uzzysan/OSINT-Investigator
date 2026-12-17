@@ -65,6 +65,20 @@ pub fn build_router(state: AppState) -> Router {
             get(api::list_sources).post(api::create_source),
         )
         .route("/v1/citations", post(api::cite_source))
+        // Optional external lookups: every call here is an explicit analyst
+        // action; nothing in Vesica reaches Wikidata in the background.
+        .route(
+            "/v1/cases/{case_id}/wikidata/search",
+            post(api::wikidata_search),
+        )
+        .route(
+            "/v1/cases/{case_id}/wikidata/preview",
+            post(api::wikidata_preview),
+        )
+        .route(
+            "/v1/cases/{case_id}/wikidata/import",
+            post(api::wikidata_import),
+        )
         // The canvas and the ontology the creation forms read.
         .route("/v1/cases/{case_id}/graph", get(api::case_graph))
         .route("/v1/schemas", get(api::list_schemas))

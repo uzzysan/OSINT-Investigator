@@ -43,6 +43,8 @@ pub mod testing;
 pub use config::{ApiConfig, AuthConfig};
 pub use error::ServeError;
 
+use std::sync::Arc;
+
 use state::AppState;
 
 /// Runs the Vesica HTTP server until it receives `SIGINT`/`SIGTERM`, then
@@ -84,7 +86,15 @@ pub async fn serve(config: ApiConfig, db: vesica_store::Db) -> Result<(), ServeE
         );
     }
 
-    let state = AppState::new(db.clone(), config.blob_dir.clone(), config.auth);
+    // External lookups are opt-in: the gateway exists (and its endpoints
+    // answer) only when the deployment turned the adapter on.
+    let wikidata = if config.wikidata_enabled {
+        Some(Arc::new(vesica_import::wikidata::WikidataGateway::live()))
+    } else {
+        None
+    };
+    let state =
+        AppState::new(db.clone(), config.blob_dir.clone(), config.auth).with_wikidata(wikidata);
     let app = router::build_router(state);
 
     let listener = match tokio::net::TcpListener::bind(addr).await {
